@@ -1,0 +1,199 @@
+---
+title: "suri's final project"
+output: html_document
+date: "2023-11-11"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+### Combined two cross-sectional data of 2012
+### CCHS_Annual Component, 2012
+### Aboriginal Peoples Survey, 2012
+library(haven)
+library(dplyr)
+library(lmtest)
+library(vtable)
+library(stargazer)
+library(car)
+library(lmtest)
+library(sandwich)
+library(summarytools)
+library(ggplot2)
+library(AER)
+library(estimatr)
+library(modelsummary)
+library(gridExtra)
+library(vtable)
+```
+
+```{r}
+```
+
+```{r}
+###### CCHS, 2012 ######
+load("CCHS_2012_annual.RData")
+CCHS_original <- table
+### GEN_01: Self-perceived health
+### INCGPER: Total personal income
+### EDUDR04: Highest level of education - respondent, 4 levels - (D)
+### DHH_SEX: 1:male 2:female
+### DHHGAGE: age 16 groups
+### GEN_02B: Mental health, 1:excellent, 5:poor
+
+CCHS_valid <- filter(CCHS_original, !is.na(GEN_01)) %>%
+ filter(!is.na(INCGPER)) %>%
+ filter(!is.na(EDUDR04)) %>%
+ filter(!is.na(DHH_SEX)) %>%
+ filter(!is.na(DHHGAGE)) %>%
+ filter(!is.na(GEN_02B))%>%
+ subset(GEN_01 != 7 & GEN_01 != 8) %>%
+ subset(INCGPER != 96 & INCGPER != 99) %>%
+ subset(EDUDR04 != 9) %>%
+ subset(GEN_02B != 7 & GEN_02B != 8 & GEN_02B != 9) %>%
+ subset(DHHGAGE != 1 & DHHGAGE != 2 & DHHGAGE != 3 & DHHGAGE != 4)
+ 
+CCHS_selected <- CCHS_valid %>% 
+  mutate(health = 6-GEN_01, mentalhealth = 6-GEN_02B, income = 10+(INCGPER-2)*20, education = EDUDR04, gender = as.factor(DHH_SEX), age = DHHGAGE, )%>% 
+  subset(select=c(health,mentalhealth,income,education,gender,age))
+
+CCHS_selected$income <- ifelse(CCHS_selected$income == -10,0,CCHS_selected$income)
+CCHS_selected$gender <- ifelse(CCHS_selected$gender == 1,"male","female")
+CCHS_selected <- CCHS_selected %>% mutate(education=case_when(education==1~"1.less than high school",education==2 |education==3~"2.high school",education==4~"3.post secondary"))
+CCHS_selected <- CCHS_selected %>% mutate(age=case_when(age==5|age==6~"25~34",age==7|age==8~"35~44",age==9|age==10~"45~54",age >= 11~"over 55"))
+CCHS_selected <- CCHS_selected %>% mutate(aboriginal = "no")
+
+
+```
+
+```{r}
+###### APS, 2012 ######
+### GH1_01: Self-perceived health
+### DTPIGRPG: Total personal income (2011)
+### DHLOSGG: DV - Highest level of education attained - Grouped
+### SEX: Sex of respondent, 1:male 2:female
+### AGE_YRSG: age 9 groups
+### MH_01G: Mental health - Self-perceived 1:excellent, 5:poor
+APS_original <- read_dta('aps2012eng.dta')
+
+APS_valid <- filter(APS_original, !is.na(GH1_01)) %>%
+ filter(!is.na(dtpigrpg)) %>%
+ filter(!is.na(dhlosgg)) %>%
+ filter(!is.na(sex)) %>%
+ filter(!is.na(AGE_YRSG)) %>%
+ filter(!is.na(MH_01G))%>%
+ subset(GH1_01 != 7 & GH1_01 != 8 & GH1_01 != 9) %>%
+ subset(dtpigrpg != 96 & dtpigrpg != 99) %>%
+ subset(dhlosgg != 96 & dhlosgg != 99) %>%
+ subset(MH_01G != 6 & MH_01G != 7) %>%
+ subset(AGE_YRSG >5)
+ 
+APS_selected <- APS_valid %>% 
+  mutate(health = 6-GH1_01, mentalhealth = 6-MH_01G, income = 5+(dtpigrpg-2)*10, education = dhlosgg, gender = as.factor(sex), age = AGE_YRSG )%>% 
+  subset(select=c(health,mentalhealth,income,education,gender,age))
+
+APS_selected$income <- ifelse(APS_selected$income == -5,2.5,APS_selected$income)
+APS_selected$income <- ifelse(APS_selected$income == 5,7.5,APS_selected$income)
+APS_selected$income <- ifelse(APS_selected$income == 55,60,APS_selected$income)
+
+APS_selected$gender <- ifelse(APS_selected$gender == 1,"male","female")
+
+APS_selected <- APS_selected %>% mutate(education=case_when(education <=2 ~"1.less than high school",education==3 |education==4~"2.high school",education>=5~"3.post secondary"))
+APS_selected <- APS_selected %>% mutate(age=case_when(age==6~"25~34",age==7~"35~44",age==8~"45~54",age == 9~"over 55"))
+
+APS_selected <- APS_selected %>% mutate(aboriginal = "yes")
+```
+
+```{r}
+### Merging data and plot
+merged_df <- rbind(APS_selected, CCHS_selected)
+merged_df$aboriginal_num <- ifelse(merged_df$aboriginal == "yes",1,0 )
+
+### Relationship between health and aboriginal
+boxplot(health~aboriginal,data=merged_df)
+
+grid.arrange(
+ggplot(CCHS_selected, aes(x = health, y = ..count.. / sum(..count..))) +
+  geom_histogram(binwidth = 0.2, fill = "lightblue", color = "black", alpha = 0.7) +
+  scale_y_continuous(labels = scales::percent_format()) +
+  ylim(0, 0.4)+
+  labs(title = "Non-aboriginal", x = "Self-Perceived Health", y = "Percentage"),
+
+ggplot(APS_selected, aes(x = health, y = ..count.. / sum(..count..))) +
+  geom_histogram(binwidth = 0.2, fill = "lightblue", color = "black", alpha = 0.7) +
+  scale_y_continuous(labels = scales::percent_format()) +
+  ylim(0, 0.4)+
+  labs(title = "Aboriginal", x = "Self-Perceived Health", y = "Percentage"),
+nrow = 1)
+
+### Relationship between health and controls
+boxplot(health~education,data=merged_df)
+boxplot(health~income,data=merged_df)
+
+st(merged_df)
+
+
+```
+
+```{r}
+### Models Overall Health
+### Stepwise regression
+reg1 <- lm(health~aboriginal,data=merged_df)
+reg2 <- lm(health~aboriginal+income,data=merged_df)
+reg3 <- lm(health~aboriginal+income+education,data=merged_df)
+
+stargazer(reg1,reg2,reg3, type = "text")
+stargazer(reg1,reg2,reg3, type = "html",out="1~3.html")
+```
+
+```{r}
+### Interaction term
+reg4 <- lm(health~aboriginal+income+education+I(aboriginal_num*income),data=merged_df)
+
+stargazer(reg4, type = "text")
+```
+
+```{r}
+### Subgroup regressions
+#gender
+reg5 <- lm(health~aboriginal+income+education,data=filter(merged_df,gender =="male"))
+reg6 <- lm(health~aboriginal+income+education,data=filter(merged_df,gender =="female"))
+
+stargazer(reg5, reg6,type = "text")
+stargazer(reg5, reg6,column.labels = c("Male","Female"),type = "html",out="5~6.html")
+```
+
+```{r}
+#age
+reg7 <- lm(health~aboriginal+income+education,data=filter(merged_df,age =="25~34"))
+reg8 <- lm(health~aboriginal+income+education,data=filter(merged_df,age =="35~44"))
+reg9 <- lm(health~aboriginal+income+education,data=filter(merged_df,age =="45~54"))
+reg10 <- lm(health~aboriginal+income+education,data=filter(merged_df,age =="over 55"))
+
+stargazer(reg7,reg8,reg9,reg10,type = "text")
+stargazer(reg7,reg8,reg9,reg10,column.labels = c("Age:25~34","Age:35~44","Age:45~54","Age:over 55"),type = "html",out="7~9.html")
+
+```
+
+```{r}
+### Models Mental Health
+reg11 <- lm(mentalhealth~aboriginal,data=merged_df)
+reg12 <- lm(mentalhealth~aboriginal+income,data=merged_df)
+reg13 <- lm(mentalhealth~aboriginal+income+education,data=merged_df)
+
+stargazer(reg11,reg12,reg13, type = "text")
+```
+
+```{r}
+reg15 <- lm(mentalhealth~aboriginal+income+education,data=filter(merged_df,gender =="male"))
+reg16 <- lm(mentalhealth~aboriginal+income+education,data=filter(merged_df,gender =="female"))
+reg17 <- lm(mentalhealth~aboriginal+income+education,data=filter(merged_df,age =="25~34"))
+reg18 <- lm(mentalhealth~aboriginal+income+education,data=filter(merged_df,age =="35~44"))
+reg19 <- lm(mentalhealth~aboriginal+income+education,data=filter(merged_df,age =="45~54"))
+reg20 <- lm(mentalhealth~aboriginal+income+education,data=filter(merged_df,age =="over 55"))
+
+stargazer(reg15,reg16,reg17,reg18,reg19,reg20, column.labels=c("male","female","age:25~34","age:35~44","age:45~54","age:over55"), type = "text")
+```
+
